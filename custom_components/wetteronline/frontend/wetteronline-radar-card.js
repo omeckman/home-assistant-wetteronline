@@ -2,6 +2,9 @@
 // WetterOnline integration. Served and loaded by the integration itself.
 
 const API_URL = "/api/wetteronline/radar";
+const MAP_API_URL = "/api/wetteronline/map";
+// WetterOnline's forecast maps are 520 x 571 px.
+const MAP_RATIO = 520 / 571;
 const REFRESH_MS = 10 * 60 * 1000;
 // Views opened before are kept for a while, so going back to them needs no download.
 const CACHE_MS = 5 * 60 * 1000;
@@ -16,7 +19,7 @@ const SELECTION_KEYS = ["layer", "period", "zoom", "pan_x", "pan_y"];
 const TEXT = {
   de: {
     periods: { animation: "Jetzt", today: "Heute", tomorrow: "Morgen" },
-    layers: { weather: "Wetter", rain: "Regen", clouds: "Wolken" },
+    layers: { weather: "Wetter", rain: "Regen", clouds: "Wolken", map: "Wetterkarte" },
     now: "jetzt",
     loading: "Lade Radar …",
     error: "Radar nicht verfügbar",
@@ -31,6 +34,45 @@ const TEXT = {
     germany: "Deutschland",
     recenter: "Zur Mitte",
     temperatures: "Temperaturen",
+    day: "Tag",
+    night: "Nacht",
+    mapError: "Wetterkarte nicht verfügbar",
+    mapMissing: "Für diese Zeit gibt es keine Wetterkarte",
+    regions: {
+      deutschland: "Deutschland",
+      "baden-wuerttemberg": "Baden-Württemberg",
+      bayern: "Bayern",
+      "berlin-bundesland": "Berlin",
+      "brandenburg-bundesland": "Brandenburg",
+      "bremen-bundesland": "Bremen",
+      "hamburg-bundesland": "Hamburg",
+      hessen: "Hessen",
+      "mecklenburg-vorpommern": "Mecklenburg-Vorpommern",
+      niedersachsen: "Niedersachsen",
+      "nordrhein-westfalen": "Nordrhein-Westfalen",
+      "rheinland-pfalz": "Rheinland-Pfalz",
+      saarland: "Saarland",
+      sachsen: "Sachsen",
+      "sachsen-anhalt": "Sachsen-Anhalt",
+      "schleswig-holstein": "Schleswig-Holstein",
+      thueringen: "Thüringen",
+      mitteleuropa: "Mitteleuropa",
+      europa: "Europa",
+      oesterreich: "Österreich",
+      schweiz: "Schweiz",
+      frankreich: "Frankreich",
+      italien: "Italien",
+      spanien: "Spanien",
+      griechenland: "Griechenland",
+      kroatien: "Kroatien",
+      tuerkei: "Türkei",
+      afrika: "Afrika",
+      asien: "Asien",
+      nordamerika: "Nordamerika",
+      mittelamerika: "Mittelamerika",
+      suedamerika: "Südamerika",
+      ozeanien: "Ozeanien",
+    },
     move: { left: "Nach links", right: "Nach rechts", up: "Nach oben", down: "Nach unten" },
     editor: {
       entity: "WetterOnline-Entität des Orts",
@@ -44,11 +86,12 @@ const TEXT = {
       map_size: "Kartengröße (z. B. 400px oder 60vh; leer: passend zum Bildschirm)",
       tracker: "Mein Standort aus (Standard: eigene Person)",
       center: "Mitte beim Öffnen",
+      region: "Region der Wetterkarte (Standard: Region des Orts)",
     },
   },
   en: {
     periods: { animation: "Now", today: "Today", tomorrow: "Tomorrow" },
-    layers: { weather: "Weather", rain: "Rain", clouds: "Clouds" },
+    layers: { weather: "Weather", rain: "Rain", clouds: "Clouds", map: "Weather map" },
     now: "now",
     loading: "Loading radar …",
     error: "Radar not available",
@@ -63,6 +106,45 @@ const TEXT = {
     germany: "Germany",
     recenter: "Back to center",
     temperatures: "Temperatures",
+    day: "Day",
+    night: "Night",
+    mapError: "Weather map not available",
+    mapMissing: "There is no weather map for this time",
+    regions: {
+      deutschland: "Germany",
+      "baden-wuerttemberg": "Baden-Württemberg",
+      bayern: "Bavaria",
+      "berlin-bundesland": "Berlin",
+      "brandenburg-bundesland": "Brandenburg",
+      "bremen-bundesland": "Bremen",
+      "hamburg-bundesland": "Hamburg",
+      hessen: "Hesse",
+      "mecklenburg-vorpommern": "Mecklenburg-Western Pomerania",
+      niedersachsen: "Lower Saxony",
+      "nordrhein-westfalen": "North Rhine-Westphalia",
+      "rheinland-pfalz": "Rhineland-Palatinate",
+      saarland: "Saarland",
+      sachsen: "Saxony",
+      "sachsen-anhalt": "Saxony-Anhalt",
+      "schleswig-holstein": "Schleswig-Holstein",
+      thueringen: "Thuringia",
+      mitteleuropa: "Central Europe",
+      europa: "Europe",
+      oesterreich: "Austria",
+      schweiz: "Switzerland",
+      frankreich: "France",
+      italien: "Italy",
+      spanien: "Spain",
+      griechenland: "Greece",
+      kroatien: "Croatia",
+      tuerkei: "Turkey",
+      afrika: "Africa",
+      asien: "Asia",
+      nordamerika: "North America",
+      mittelamerika: "Central America",
+      suedamerika: "South America",
+      ozeanien: "Oceania",
+    },
     move: { left: "Move left", right: "Move right", up: "Move up", down: "Move down" },
     editor: {
       entity: "WetterOnline entity of the location",
@@ -76,6 +158,7 @@ const TEXT = {
       map_size: "Map size (e.g. 400px or 60vh; empty: fit the screen)",
       tracker: "My location from (default: own person)",
       center: "Center when opened",
+      region: "Weather map region (default: region of the location)",
     },
   },
 };
@@ -109,9 +192,24 @@ const STYLE = `
   .chip.selected { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   /* The square map fills the card width, but leaves room on screen for the rest of the card. */
   .viewport {
-    position: relative; margin: 8px auto 0; aspect-ratio: 1;
-    width: min(100%, var(--map-size, max(240px, calc(100dvh - var(--header-height, 56px) - var(--card-rest, 0px) - 16px))));
+    --ratio: 1;
+    position: relative; margin: 8px auto 0; aspect-ratio: var(--ratio);
+    width: min(
+      100%,
+      calc(var(--map-size, max(240px, calc(100dvh - var(--header-height, 56px) - var(--card-rest, 0px) - 16px))) * var(--ratio))
+    );
     background: var(--secondary-background-color); touch-action: pan-y; user-select: none;
+  }
+  /* The forecast map replaces the radar and its controls. */
+  .viewport.map-mode { --ratio: ${MAP_RATIO}; }
+  .viewport.map-mode > :not(.forecast):not(.status):not(.spinner) { display: none !important; }
+  .viewport img.forecast { object-fit: contain; }
+  .viewport:not(.map-mode) img.forecast { display: none; }
+  .regions { align-items: center; }
+  ha-card.map-mode .controls { display: none; }
+  .region-select {
+    font: inherit; font-size: 0.9em; padding: 4px 8px; border: 1px solid var(--divider-color); border-radius: 6px;
+    background: var(--card-background-color); color: var(--primary-text-color); cursor: pointer;
   }
   .viewport img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.2s; }
   .viewport.busy img, .viewport.busy .temps { opacity: 0.5; }
@@ -193,7 +291,7 @@ class WetterOnlineRadarCard extends HTMLElement {
       schema: [
         { name: "entity", required: true, selector: { entity: { filter: { integration: "wetteronline" } } } },
         { name: "title", selector: { text: {} } },
-        { name: "layer", selector: { select: { mode: "dropdown", options: options(["weather", "rain", "clouds"], text.layers) } } },
+        { name: "layer", selector: { select: { mode: "dropdown", options: options(["weather", "rain", "clouds", "map"], text.layers) } } },
         {
           name: "period",
           selector: { select: { mode: "dropdown", options: options(Object.keys(DAY_OFFSETS), { ...text.periods, in_2_days: "+2", in_3_days: "+3", in_4_days: "+4" }) } },
@@ -213,6 +311,7 @@ class WetterOnlineRadarCard extends HTMLElement {
             },
           },
         },
+        { name: "region", selector: { select: { mode: "dropdown", options: options(Object.keys(TEXT.de.regions), text.regions) } } },
         { name: "frame_duration", selector: { number: { min: 200, max: 5000, step: 100, unit_of_measurement: "ms" } } },
         { name: "autoplay", selector: { boolean: {} } },
         { name: "temperatures", selector: { boolean: {} } },
@@ -236,7 +335,15 @@ class WetterOnlineRadarCard extends HTMLElement {
       placeIndex >= 0 ? `place:${placeIndex}` : ["tracker", "germany"].includes(config.center) ? config.center : "location";
     // Without a zoom, the card opens a step closer than the overview, or with all of Germany.
     const zoom = config.zoom ?? (this._center === "germany" ? GERMANY.zoom : DEFAULT_ZOOM);
-    this._selection = { layer: config.layer, period: config.period, zoom, pan_x: 0, pan_y: 0 };
+    // The forecast maps are a mode of the card; the radar keeps its own layer meanwhile.
+    this._mapMode = config.layer === "map";
+    this._mapDay = 0;
+    this._mapNight = false;
+    this._region = config.region;
+    (this._maps ? [...this._maps.values()] : []).forEach((url) => URL.revokeObjectURL(url));
+    this._maps = new Map();
+    const layer = config.layer === "map" ? undefined : config.layer;
+    this._selection = { layer, period: config.period, zoom, pan_x: 0, pan_y: 0 };
     this._playing = this._config.autoplay;
     (this._frames || []).forEach((frame) => URL.revokeObjectURL(frame.url));
     this._frames = [];
@@ -305,8 +412,10 @@ class WetterOnlineRadarCard extends HTMLElement {
         <div class="chips periods"></div>
         <div class="chips layers"></div>
         <div class="chips centers"></div>
+        <div class="chips regions" hidden><select class="region-select"></select></div>
         <div class="viewport">
           <img alt="" />
+          <img class="forecast" alt="" hidden />
           <div class="temps"></div>
           <div class="markers"></div>
           <div class="time" hidden><span class="label"></span><span class="badge" hidden>${text.now}</span></div>
@@ -362,6 +471,16 @@ class WetterOnlineRadarCard extends HTMLElement {
       this._show(Number(event.target.value));
     });
     this._bindSwipe(root.querySelector(".viewport"));
+    root.querySelector(".region-select").addEventListener("change", (event) => {
+      this._region = event.target.value;
+      this._showMap();
+    });
+    this._applyMode();
+    // The location's region comes with the radar data; a configured one needs no wait.
+    if (this._mapMode) {
+      if (this._region) this._showMap();
+      else this._setMapStatus("loading");
+    }
     this._update();
   }
 
@@ -386,7 +505,7 @@ class WetterOnlineRadarCard extends HTMLElement {
     let startX = null;
     let startIndex = 0;
     viewport.addEventListener("pointerdown", (event) => {
-      if (event.target.closest("button")) return;
+      if (event.target.closest("button") || this._mapMode) return;
       startX = event.clientX;
       startIndex = this._index;
     });
@@ -455,9 +574,11 @@ class WetterOnlineRadarCard extends HTMLElement {
       this._renderTemperatures();
       this._show(this._index);
       this._syncPlayback();
+      if (this._mapMode) this._showMap();
       if (prefetch) this._prefetch(token, center);
     } catch (err) {
       if (token === this._loadToken) this._setStatus("error", err);
+      if (token === this._loadToken && this._mapMode) this._showMap();
     }
   }
 
@@ -550,6 +671,9 @@ class WetterOnlineRadarCard extends HTMLElement {
     const root = this.shadowRoot;
     if (!root) return;
     const text = textFor(this._hass);
+    // The map has its own status; the radar's is shown again when it returns.
+    this._radarStatus = [state, error];
+    if (this._mapMode) return;
     const status = root.querySelector(".status");
     const viewport = root.querySelector(".viewport");
     viewport.classList.toggle("busy", state === "loading" && this._frames.length > 0);
@@ -585,15 +709,41 @@ class WetterOnlineRadarCard extends HTMLElement {
         this._chip(this._periodLabel(period, text), period === this._data.period, () => this._select({ period }))
       )
     );
-    const hasTemperatures = (this._data.cities || []).length > 0;
+    const hasTemperatures = (this._data.cities || []).length > 0 && !this._mapMode;
+    const radarLayers = layers.filter((layer) => layer !== "map");
+    // Without a list of maps in the configuration, the weather map comes after the radar maps.
+    const withMap = this._config.layers ? layers.includes("map") : true;
+    const layerChips = [...radarLayers, ...(withMap ? ["map"] : [])];
+    const selectLayer = (layer) => {
+      if (layer === "map") return this._setMapMode(true);
+      this._setMapMode(false);
+      if (layer !== this._data.layer) this._select({ layer });
+    };
     layerRow.replaceChildren(
-      ...(layers.length < 2 ? [] : layers).map((layer) =>
-        this._chip(text.layers[layer] || layer, layer === this._data.layer, () => this._select({ layer }))
+      ...(layerChips.length < 2 ? [] : layerChips).map((layer) =>
+        this._chip(
+          text.layers[layer] || layer,
+          this._mapMode ? layer === "map" : layer === this._data.layer,
+          () => selectLayer(layer)
+        )
       ),
       ...(hasTemperatures ? [this._temperatureChip(text)] : [])
     );
-    periodRow.hidden = periods.length < 2;
-    layerRow.hidden = layers.length < 2 && !hasTemperatures;
+    layerRow.hidden = layerChips.length < 2 && !hasTemperatures && !this._mapMode;
+    if (this._mapMode) {
+      // The forecast maps cover today and the next days, each by day and by night.
+      periodRow.replaceChildren(
+        ...Array.from({ length: this._data.map_days || 1 }, (_, day) =>
+          this._chip(this._mapDayLabel(day, text), day === this._mapDay, () => {
+            this._mapDay = day;
+            this._renderChips();
+            this._showMap();
+          })
+        )
+      );
+    }
+    periodRow.hidden = this._mapMode ? false : periods.length < 2;
+    this._renderRegions(text);
     root.querySelector(".credits").textContent = this._data.credits || "";
     const zoomLevels = this._data.zoom_levels;
     root.querySelector(".zoom-in").disabled = this._data.zoom >= zoomLevels[zoomLevels.length - 1];
@@ -657,7 +807,7 @@ class WetterOnlineRadarCard extends HTMLElement {
     const centers = this._centers();
     // Without its position, e.g. without GPS, the map shows the WetterOnline location.
     const active = centers.some((center) => center.key === this._center) ? this._center : "location";
-    row.hidden = centers.length < 2;
+    row.hidden = centers.length < 2 || this._mapMode;
     row.replaceChildren(
       ...centers.map((center) => this._chip(center.label, center.key === active, () => this._selectCenter(center.key)))
     );
@@ -705,6 +855,132 @@ class WetterOnlineRadarCard extends HTMLElement {
     chip.textContent = label;
     chip.addEventListener("click", onClick);
     return chip;
+  }
+
+  _setMapMode(on) {
+    if (on === this._mapMode) return;
+    this._mapMode = on;
+    this._applyMode();
+    this._syncPlayback();
+    if (this._data) {
+      this._renderChips();
+      this._renderCenters();
+    }
+    if (on) {
+      this._showMap();
+      return;
+    }
+    this._mapToken = (this._mapToken || 0) + 1;
+    this._setStatus(...(this._radarStatus || []));
+    // The temperatures were laid out while hidden.
+    this._layoutTemperatures();
+  }
+
+  _applyMode() {
+    const root = this.shadowRoot;
+    if (!root) return;
+    root.querySelector("ha-card").classList.toggle("map-mode", this._mapMode);
+    root.querySelector(".viewport").classList.toggle("map-mode", this._mapMode);
+  }
+
+  _currentRegion() {
+    const regions = this._data?.regions || Object.keys(TEXT.de.regions);
+    if (regions.includes(this._region)) return this._region;
+    return this._data?.region || "deutschland";
+  }
+
+  _renderRegions(text) {
+    const row = this.shadowRoot.querySelector(".regions");
+    row.hidden = !this._mapMode;
+    if (!this._mapMode) return;
+    const select = row.querySelector("select");
+    row.querySelectorAll(".chip").forEach((chip) => chip.remove());
+    row.append(...this._dayNightChips(text));
+    const regions = this._data?.regions || Object.keys(TEXT.de.regions);
+    if (select.options.length !== regions.length) {
+      select.replaceChildren(
+        ...regions.map((region) => {
+          const option = document.createElement("option");
+          option.value = region;
+          option.textContent = text.regions[region] || region;
+          return option;
+        })
+      );
+    }
+    select.value = this._currentRegion();
+  }
+
+  _dayNightChips(text) {
+    const chips = [false, true].map((night) =>
+      this._chip(night ? text.night : text.day, night === this._mapNight, () => {
+        this._mapNight = night;
+        this._renderChips();
+        this._showMap();
+      })
+    );
+    chips[0].style.marginLeft = "6px";
+    return chips;
+  }
+
+  _mapDayLabel(day, text) {
+    if (day === 0) return text.periods.today;
+    if (day === 1) return text.periods.tomorrow;
+    return this._format(new Date(Date.now() + day * 86400000), { weekday: "short" }).replace(/\.$/, "");
+  }
+
+  async _showMap() {
+    if (!this._hass || !this._config || !this.shadowRoot) return;
+    const region = this._currentRegion();
+    const key = `${region}|${this._mapDay}|${this._mapNight}`;
+    const token = (this._mapToken = (this._mapToken || 0) + 1);
+    let url = this._maps.get(key);
+    if (!url) {
+      this._setMapStatus("loading");
+      try {
+        const params = new URLSearchParams({ region, day: String(this._mapDay), night: this._mapNight ? "1" : "0" });
+        const response = await this._hass.fetchWithAuth(
+          `${MAP_API_URL}/${encodeURIComponent(this._config.entity)}?${params}`
+        );
+        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+        url = URL.createObjectURL(await response.blob());
+        this._maps.set(key, url);
+      } catch (err) {
+        if (token === this._mapToken && this._mapMode) this._setMapStatus(err.status === 404 ? "missing" : "error", err);
+        return;
+      }
+    }
+    if (token !== this._mapToken || !this._mapMode) return;
+    const image = this.shadowRoot.querySelector(".forecast");
+    image.src = url;
+    image.hidden = false;
+    this._setMapStatus();
+  }
+
+  _setMapStatus(state, error) {
+    const root = this.shadowRoot;
+    const text = textFor(this._hass);
+    const image = root.querySelector(".forecast");
+    const shown = !image.hidden && image.src;
+    root.querySelector(".viewport").classList.toggle("busy", state === "loading" && !!shown);
+    root.querySelector(".spinner").hidden = state !== "loading";
+    const status = root.querySelector(".status");
+    if (!state || (state === "loading" && shown)) {
+      status.hidden = true;
+      return;
+    }
+    if (state !== "loading") image.hidden = true;
+    status.hidden = false;
+    const message = document.createElement("span");
+    message.textContent = state === "loading" ? text.loading : state === "missing" ? text.mapMissing : text.mapError;
+    status.replaceChildren(message);
+    if (state === "error") {
+      if (error) console.warn("WetterOnline radar card:", error);
+      const retry = document.createElement("button");
+      retry.className = "chip";
+      retry.textContent = text.retry;
+      retry.addEventListener("click", () => this._showMap());
+      status.append(retry);
+    }
   }
 
   _temperatureChip(text) {
@@ -884,7 +1160,7 @@ class WetterOnlineRadarCard extends HTMLElement {
   _syncPlayback() {
     clearInterval(this._playTimer);
     this._playTimer = undefined;
-    if (this._playing && this.isConnected && this._frames.length > 1) {
+    if (this._playing && this.isConnected && this._frames.length > 1 && !this._mapMode) {
       this._playTimer = setInterval(
         () => this._show((this._index + 1) % this._frames.length),
         Number(this._config.frame_duration) || 1000

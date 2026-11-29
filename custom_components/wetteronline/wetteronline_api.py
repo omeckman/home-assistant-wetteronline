@@ -62,6 +62,8 @@ class Location:
     altitude: float | None
     timezone: str
     path: str
+    # The pages of the regions the location belongs to, widest first, e.g. "europa".
+    regions: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -150,6 +152,19 @@ def normalize_location(value: str) -> str:
     return value
 
 
+def _breadcrumb_regions(raw_html: str, path: str) -> tuple[str, ...]:
+    """Return the region pages above the location in the page's breadcrumb."""
+    breadcrumb = re.search(r'<ul id="geo-breadcrumb">(.*?)</ul>', raw_html, re.DOTALL)
+    if not breadcrumb:
+        return ()
+    own = path.split("?")[0].removeprefix("/wetter/")
+    return tuple(
+        slug
+        for slug in re.findall(r'href="/wetter/([a-z0-9-]+)"', breadcrumb.group(1))
+        if slug != own
+    )
+
+
 def parse_weather_page(raw_html: str, path: str) -> WetterOnlineData:
     """Parse embedded structured state from a WetterOnline location page."""
     parser = _ScriptParser()
@@ -175,6 +190,7 @@ def parse_weather_page(raw_html: str, path: str) -> WetterOnlineData:
         altitude=float(geo["alt"]) if geo.get("alt") not in (None, "") else None,
         timezone=str(timezone),
         path=path,
+        regions=_breadcrumb_regions(raw_html, path),
     )
     if not location.gid:
         raise WetterOnlineInvalidLocation("Location id is missing")

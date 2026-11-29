@@ -57,6 +57,18 @@ def test_parse_reordered_scripts_and_data() -> None:
     assert len(data.daily) == 1
     assert data.pollen[0]["pollen"][0]["name"] == "Gräser"
     assert data.forecast_texts[0]["text"] == "Aktuell 18 Grad."
+    assert data.location.regions == ()
+
+
+def test_regions_come_from_the_breadcrumb() -> None:
+    breadcrumb = (
+        '<ul id="geo-breadcrumb"><li><a href="/wetter/europa">Europa</a></li>'
+        '<li><a href="/wetter/mitteleuropa">Mitteleuropa</a></li>'
+        '<li><a href="/wetter/brandenburg-bundesland">Brandenburg</a></li>'
+        '<li><a href="/wetter/nauen">Nauen</a></li></ul>'
+    )
+    data = parse_weather_page(_html() + breadcrumb, "/wetter/nauen")
+    assert data.location.regions == ("europa", "mitteleuropa", "brandenburg-bundesland")
 
 
 @pytest.mark.parametrize(
