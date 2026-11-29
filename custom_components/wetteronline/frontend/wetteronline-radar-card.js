@@ -114,7 +114,7 @@ const STYLE = `
     background: var(--secondary-background-color); touch-action: pan-y; user-select: none;
   }
   .viewport img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.2s; }
-  .viewport.busy img { opacity: 0.5; }
+  .viewport.busy img, .viewport.busy .temps { opacity: 0.5; }
   .time {
     position: absolute; top: 8px; left: 8px; padding: 2px 10px; border-radius: 8px;
     background: rgba(0, 0, 0, 0.45); color: #fff; font-size: 1.6em; font-weight: 600;
@@ -122,14 +122,14 @@ const STYLE = `
   }
   .badge { font-size: 0.55em; font-weight: 600; background: #fff; color: #000; border-radius: 6px; padding: 1px 6px; text-shadow: none; }
   .credits { position: absolute; right: 6px; bottom: 4px; color: #fff; font-size: 0.7em; text-shadow: 0 0 2px #000, 0 0 2px #000; }
-  .temps { position: absolute; inset: 0; pointer-events: none; }
-  /* Without a box, a white outline keeps the text readable on any map color. */
+  .temps { position: absolute; inset: 0; pointer-events: none; transition: opacity 0.2s; }
+  /* Like the time: white on a soft dark shadow, readable on clouds, land, and sea. */
   .temp {
-    position: absolute; transform: translate(-50%, -50%); color: #1f1f1f;
-    font-size: 13px; font-weight: 700; line-height: 16px; white-space: nowrap;
-    text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 1px #fff;
+    position: absolute; transform: translate(-50%, -50%); color: #fff;
+    font-size: 15px; font-weight: 700; line-height: 18px; white-space: nowrap;
+    text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000;
   }
-  .temp .name { color: #222; font-weight: 500; margin-right: 4px; }
+  .temp .name { font-weight: 500; margin-right: 4px; }
   .chip.toggle { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
   .chip.toggle ha-icon { --mdc-icon-size: 16px; }
   .marker {
