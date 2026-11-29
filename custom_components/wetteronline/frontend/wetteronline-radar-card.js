@@ -19,7 +19,7 @@ const SELECTION_KEYS = ["layer", "period", "zoom", "pan_x", "pan_y"];
 const TEXT = {
   de: {
     periods: { animation: "Jetzt", today: "Heute", tomorrow: "Morgen" },
-    layers: { weather: "Wetter", rain: "Regen", clouds: "Wolken", map: "Wetterkarte" },
+    layers: { weather: "Wetter", rain: "Regen", clouds: "Wolken", map: "Vorhersage" },
     now: "jetzt",
     loading: "Lade Radar …",
     error: "Radar nicht verfügbar",
@@ -36,8 +36,8 @@ const TEXT = {
     temperatures: "Temperaturen",
     day: "Tag",
     night: "Nacht",
-    mapError: "Wetterkarte nicht verfügbar",
-    mapMissing: "Für diese Zeit gibt es keine Wetterkarte",
+    mapError: "Vorhersagekarte nicht verfügbar",
+    mapMissing: "Für diese Zeit gibt es keine Vorhersagekarte",
     regions: {
       deutschland: "Deutschland",
       "baden-wuerttemberg": "Baden-Württemberg",
@@ -86,12 +86,12 @@ const TEXT = {
       map_size: "Kartengröße (z. B. 400px oder 60vh; leer: passend zum Bildschirm)",
       tracker: "Mein Standort aus (Standard: eigene Person)",
       center: "Mitte beim Öffnen",
-      region: "Region der Wetterkarte (Standard: Region des Orts)",
+      region: "Region der Vorhersagekarte (Standard: Region des Orts)",
     },
   },
   en: {
     periods: { animation: "Now", today: "Today", tomorrow: "Tomorrow" },
-    layers: { weather: "Weather", rain: "Rain", clouds: "Clouds", map: "Weather map" },
+    layers: { weather: "Weather", rain: "Rain", clouds: "Clouds", map: "Forecast" },
     now: "now",
     loading: "Loading radar …",
     error: "Radar not available",
@@ -108,8 +108,8 @@ const TEXT = {
     temperatures: "Temperatures",
     day: "Day",
     night: "Night",
-    mapError: "Weather map not available",
-    mapMissing: "There is no weather map for this time",
+    mapError: "Forecast map not available",
+    mapMissing: "There is no forecast map for this time",
     regions: {
       deutschland: "Germany",
       "baden-wuerttemberg": "Baden-Württemberg",
@@ -158,7 +158,7 @@ const TEXT = {
       map_size: "Map size (e.g. 400px or 60vh; empty: fit the screen)",
       tracker: "My location from (default: own person)",
       center: "Center when opened",
-      region: "Weather map region (default: region of the location)",
+      region: "Forecast map region (default: region of the location)",
     },
   },
 };
@@ -711,7 +711,7 @@ class WetterOnlineRadarCard extends HTMLElement {
     );
     const hasTemperatures = (this._data.cities || []).length > 0 && !this._mapMode;
     const radarLayers = layers.filter((layer) => layer !== "map");
-    // Without a list of maps in the configuration, the weather map comes after the radar maps.
+    // Without a list of maps in the configuration, the forecast map comes after the radar maps.
     const withMap = this._config.layers ? layers.includes("map") : true;
     const layerChips = [...radarLayers, ...(withMap ? ["map"] : [])];
     const selectLayer = (layer) => {
