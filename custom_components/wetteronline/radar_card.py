@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from aiohttp import web
+from aiohttp import ClientError, web
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import KEY_HASS, HomeAssistantView, StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -29,10 +30,12 @@ from .camera import (
     max_pan,
 )
 from .const import DOMAIN
+from .forecast_map import MAP_DAYS, REGIONS, ForecastMapUnavailable, async_get_map, default_region
 
 CARD_URL = "/wetteronline_static/wetteronline-radar-card.js"
 CARD_PATH = Path(__file__).parent / "frontend" / "wetteronline-radar-card.js"
 API_URL = "/api/wetteronline/radar"
+MAP_API_URL = "/api/wetteronline/map"
 
 
 async def async_setup_radar_card(hass: HomeAssistant) -> None:
@@ -47,6 +50,7 @@ async def async_setup_radar_card(hass: HomeAssistant) -> None:
         add_extra_js_url(hass, f"{CARD_URL}?v={version}")
     hass.http.register_view(RadarFramesView())
     hass.http.register_view(RadarFrameView())
+    hass.http.register_view(ForecastMapView())
 
 
 def _file_hash(path: Path) -> str:
@@ -64,6 +68,7 @@ class Selection:
     pan_y: int
     center: tuple[float, float] | None
     location_name: str
+    region: str
 
     @property
     def query(self) -> str:
@@ -96,15 +101,31 @@ def _number[T: (int, float)](request: web.Request, name: str, kind: type[T], def
         raise web.HTTPBadRequest(text=f"Invalid {name}") from err
 
 
-def _selection(request: web.Request, entity_id: str) -> Selection:
-    """Return the frames requested for the location of a WetterOnline entity."""
+def _config_entry(request: web.Request, entity_id: str) -> tuple[er.RegistryEntry, ConfigEntry]:
+    """Return the location of a WetterOnline entity."""
     hass = request.app[KEY_HASS]
     entry = er.async_get(hass).async_get(entity_id)
     if entry is None or entry.platform != DOMAIN or entry.config_entry_id is None:
         raise web.HTTPNotFound
-    renderers = hass.data.get(RADAR_RENDERERS, {}).get(entry.config_entry_id)
     config_entry = hass.config_entries.async_get_entry(entry.config_entry_id)
-    if not renderers or config_entry is None:
+    if config_entry is None:
+        raise web.HTTPNotFound
+    return entry, config_entry
+
+
+def _region(config_entry: ConfigEntry) -> str:
+    """Return the forecast map region of a location."""
+    coordinator = getattr(config_entry, "runtime_data", None)
+    data = getattr(coordinator, "data", None)
+    return default_region(data.location.regions if data else ())
+
+
+def _selection(request: web.Request, entity_id: str) -> Selection:
+    """Return the frames requested for the location of a WetterOnline entity."""
+    hass = request.app[KEY_HASS]
+    entry, config_entry = _config_entry(request, entity_id)
+    renderers = hass.data.get(RADAR_RENDERERS, {}).get(entry.config_entry_id)
+    if not renderers:
         raise web.HTTPNotFound
     # Without parameters, a radar camera opens its own layer and period.
     unique_id = entry.unique_id
@@ -134,6 +155,7 @@ def _selection(request: web.Request, entity_id: str) -> Selection:
         pan_y=_number(request, "pan_y", int, 0),
         center=center,
         location_name=config_entry.title,
+        region=_region(config_entry),
     )
 
 
@@ -164,6 +186,10 @@ class RadarFramesView(HomeAssistantView):
                 "pan_x": selection.pan_x,
                 "pan_y": selection.pan_y,
                 "max_pan": max_pan(selection.zoom),
+                # The forecast maps open with the location's region.
+                "region": selection.region,
+                "regions": list(REGIONS),
+                "map_days": MAP_DAYS,
                 "location": {
                     "name": selection.location_name,
                     "latitude": renderer.latitude,
@@ -218,4 +244,29 @@ class RadarFrameView(HomeAssistantView):
             body=frames.images[frames.step_ids.index(step_id)],
             content_type="image/webp",
             headers={"Cache-Control": "private, max-age=300"},
+        )
+
+
+class ForecastMapView(HomeAssistantView):
+    """Return a WetterOnline forecast map of a region as PNG."""
+
+    url = MAP_API_URL + "/{entity_id}"
+    name = "api:wetteronline:map"
+
+    async def get(self, request: web.Request, entity_id: str) -> web.Response:
+        """Return the map of a region for a day and time of day."""
+        _config_entry(request, entity_id)
+        region = request.query.get("region", "")
+        day = _number(request, "day", int, 0)
+        night = request.query.get("night") == "1"
+        if region not in REGIONS or not 0 <= day < MAP_DAYS:
+            raise web.HTTPBadRequest(text="Unsupported region or day")
+        try:
+            image = await async_get_map(request.app[KEY_HASS], region, day, night)
+        except ForecastMapUnavailable as err:
+            raise web.HTTPNotFound(text="No WetterOnline forecast map for this day") from err
+        except (ClientError, TimeoutError) as err:
+            raise web.HTTPServiceUnavailable(text="WetterOnline is not available") from err
+        return web.Response(
+            body=image, content_type="image/png", headers={"Cache-Control": "private, max-age=600"}
         )

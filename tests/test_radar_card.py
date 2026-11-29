@@ -1,14 +1,19 @@
 """Radar card frame API tests."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from custom_components.wetteronline.camera import CityLabel, MapView, RadarFrames, RadarRenderer
 from custom_components.wetteronline.const import CONF_LOCATION, CONF_LOCATION_ID, DOMAIN
+from custom_components.wetteronline.forecast_map import default_region, map_url
 from custom_components.wetteronline.radar_card import CARD_URL
+from custom_components.wetteronline.wetteronline_api import WetterOnlineData
 
 from .test_config_flow import sample_data
 
@@ -23,7 +28,7 @@ FRAMES = RadarFrames(
 )
 
 
-async def _setup(hass: HomeAssistant) -> None:
+async def _setup(hass: HomeAssistant, data: WetterOnlineData | None = None) -> None:
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Berlin",
@@ -34,7 +39,7 @@ async def _setup(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
     with patch(
         "custom_components.wetteronline.wetteronline_api.WetterOnline.async_get_weather",
-        new=AsyncMock(return_value=sample_data()),
+        new=AsyncMock(return_value=data or sample_data()),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -158,3 +163,64 @@ async def test_card_script_is_served(
 
     assert response.status == 200
     assert 'customElements.define("wetteronline-radar-card"' in await response.text()
+
+
+def test_maps_open_with_the_narrowest_region_of_the_location() -> None:
+    assert default_region(("europa", "mitteleuropa", "brandenburg-bundesland")) == (
+        "brandenburg-bundesland"
+    )
+    assert default_region(("europa", "mitteleuropa", "oberbayern")) == "mitteleuropa"
+    assert default_region(()) == "deutschland"
+
+
+async def test_frames_name_the_forecast_map_region(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    data = sample_data()
+    data.location.regions = ("europa", "mitteleuropa", "berlin-bundesland")
+    await _setup(hass, data)
+    client = await hass_client()
+    with patch.object(RadarRenderer, "frames", AsyncMock(return_value=FRAMES)):
+        response = await client.get("/api/wetteronline/radar/weather.berlin")
+        body = await response.json()
+
+    assert body["region"] == "berlin-bundesland"
+    assert body["regions"][0] == "deutschland"
+    assert body["map_days"] == 8
+
+
+async def test_forecast_maps_are_loaded_from_wetteronline_and_cached(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    await _setup(hass)
+    client = await hass_client()
+    aioclient_mock.get(
+        map_url("bayern", 1, True), content=b"\x89PNG map", headers={"Content-Type": "image/png"}
+    )
+    aioclient_mock.get(map_url("bayern", 0, True), status=400, text="Bad Request")
+
+    first = await client.get("/api/wetteronline/map/weather.berlin?region=bayern&day=1&night=1")
+    again = await client.get("/api/wetteronline/map/weather.berlin?region=bayern&day=1&night=1")
+    over = await client.get("/api/wetteronline/map/weather.berlin?region=bayern&day=0&night=1")
+    bad_region = await client.get("/api/wetteronline/map/weather.berlin?region=mars")
+    bad_day = await client.get("/api/wetteronline/map/weather.berlin?region=bayern&day=8")
+    unknown = await client.get("/api/wetteronline/map/camera.unknown?region=bayern")
+
+    assert first.status == 200
+    assert first.content_type == "image/png"
+    assert await first.read() == b"\x89PNG map"
+    assert await again.read() == b"\x89PNG map"
+    assert "iid=BAY" in map_url("bayern", 1, True)
+    assert "daytime=night" in map_url("bayern", 1, True)
+    # Tomorrow night is the night to the day after tomorrow.
+    after_tomorrow = dt_util.now().date() + timedelta(days=2)
+    assert f"fcdatstr={after_tomorrow:%Y%m%d}" in map_url("bayern", 1, True)
+    assert f"fcdatstr={after_tomorrow:%Y%m%d}" in map_url("bayern", 2, False)
+    # The second request came from the cache.
+    assert aioclient_mock.call_count == 2
+    assert over.status == 404
+    assert bad_region.status == 400
+    assert bad_day.status == 400
+    assert unknown.status == 404

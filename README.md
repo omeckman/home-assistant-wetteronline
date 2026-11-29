@@ -107,6 +107,10 @@ or HACS frontend repository is needed.
   places, or show all of Germany
 - Temperatures of the cities on the map for every frame, as on WetterOnline's own radar;
   switch them off and on with the **Temperatures** button
+- **Forecast**: WetterOnline's forecast maps with weather symbols and temperatures of
+  cities, as on `wetteronline.de/wetter/<region>`, for today and the next seven days, by day
+  or for the following night, for every federal state, Germany, Central Europe, Europe,
+  several countries, and the continents; it opens with the region of the location
 - Views one move or zoom step away are prepared in the background, so they open quickly
 
 Add it with **Add card → WetterOnline Radar**, or in YAML:
@@ -123,7 +127,7 @@ once it moved an eighth of the map away. Optional settings:
 | Option | Default | Description |
 | --- | --- | --- |
 | `title` | none | Card title |
-| `layer` | from the entity | Map when opened: `weather`, `rain`, or `clouds` |
+| `layer` | from the entity | Map when opened: `weather`, `rain`, `clouds`, or `map` (forecast map) |
 | `period` | from the entity | `animation` (now), `today`, `tomorrow`, `in_2_days`, `in_3_days`, or `in_4_days` |
 | `zoom` | `8`; `6` with `center: germany` | Zoom level when opened: `6` (about the size of Germany), `7` (overview), `8` (×2), or `9` (×4) |
 | `center` | `location` | Center when opened: `location`, `tracker`, `germany`, or the name of a place |
@@ -133,8 +137,9 @@ once it moved an eighth of the map away. Optional settings:
 | `autoplay` | `true` | Start playing when opened |
 | `temperatures` | `true` | Show the temperatures of cities when opened |
 | `map_size` | fit the screen | Width and height of the square map, for example `400px` or `60vh`. By default the map fills the card width, but at most so far that the whole card fits on the screen |
+| `region` | region of the location | Region of the forecast map, as in its `wetteronline.de/wetter/<region>` page, for example `bayern`, `deutschland`, or `europa` |
 | `periods` | all | Periods offered as buttons, for example `[animation, today, tomorrow]` |
-| `layers` | all | Maps offered as buttons, for example `[weather, rain]` |
+| `layers` | all | Maps offered as buttons, for example `[weather, rain, map]` |
 
 For example, with an own place to check the weather at a holiday home:
 
