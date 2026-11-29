@@ -139,7 +139,7 @@ once it moved an eighth of the map away. Optional settings:
 | `map_size` | fit the screen | Width and height of the square map, for example `400px` or `60vh`. By default the map fills the card width, but at most so far that the whole card fits on the screen |
 | `region` | region of the location | Region of the forecast map, as in its `wetteronline.de/wetter/<region>` page, for example `bayern`, `deutschland`, or `europa` |
 | `periods` | all | Periods offered as buttons, for example `[animation, today, tomorrow]` |
-| `layers` | all | Maps offered as buttons, for example `[weather, rain, map]` |
+| `layers` | all, the forecast map first | Maps offered as buttons, in this order, for example `[weather, rain, map]` |
 
 For example, with an own place to check the weather at a holiday home:
 
