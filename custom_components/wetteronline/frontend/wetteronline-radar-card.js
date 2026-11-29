@@ -710,10 +710,8 @@ class WetterOnlineRadarCard extends HTMLElement {
       )
     );
     const hasTemperatures = (this._data.cities || []).length > 0 && !this._mapMode;
-    const radarLayers = layers.filter((layer) => layer !== "map");
-    // Without a list of maps in the configuration, the forecast map comes after the radar maps.
-    const withMap = this._config.layers ? layers.includes("map") : true;
-    const layerChips = [...radarLayers, ...(withMap ? ["map"] : [])];
+    // The forecast map comes first, unless the configuration lists the maps in its own order.
+    const layerChips = this._config.layers ? layers : ["map", ...layers.filter((layer) => layer !== "map")];
     const selectLayer = (layer) => {
       if (layer === "map") return this._setMapMode(true);
       this._setMapMode(false);
