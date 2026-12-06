@@ -180,7 +180,7 @@ const textFor = (hass) => TEXT[languageOf(hass)] || TEXT.en;
 const STYLE = `
   :host { display: block; }
   [hidden] { display: none !important; }
-  ha-card { overflow: hidden; container-type: inline-size; }
+  ha-card { overflow: hidden; }
   .title { padding: 12px 16px 0; font-size: 1.2em; font-weight: 500; }
   .chips { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; }
   .chips::-webkit-scrollbar { display: none; }
@@ -198,25 +198,16 @@ const STYLE = `
       100%,
       calc(var(--map-size, max(240px, calc(100dvh - var(--header-height, 56px) - var(--card-rest, 0px) - 16px))) * var(--ratio))
     );
-    background: var(--secondary-background-color); touch-action: pan-y; user-select: none; overflow: hidden;
+    background: var(--secondary-background-color); touch-action: pan-y; user-select: none;
   }
-  /* A phone in landscape would leave a small square; the map fills the width instead,
-     as high as the screen, and shows the middle part of the map around the center. */
+  /* A phone in landscape would leave a small map; the whole map fills the width instead,
+     and the page scrolls. */
   @media (orientation: landscape) and (max-height: 500px) {
-    .viewport {
-      width: 100%; aspect-ratio: auto;
-      height: min(
-        calc(100cqw / var(--ratio)),
-        var(--map-size, max(240px, calc(100dvh - var(--header-height, 56px) - 16px)))
-      );
-    }
+    .viewport.fit { width: 100%; }
   }
-  /* The map with its overlays, at its own ratio, centered in the viewport. */
-  .stage { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); aspect-ratio: var(--ratio); }
   /* The forecast map replaces the radar and its controls. */
   .viewport.map-mode { --ratio: ${MAP_RATIO}; }
-  .viewport.map-mode > :not(.stage):not(.status):not(.spinner),
-  .viewport.map-mode .stage > :not(.forecast) { display: none !important; }
+  .viewport.map-mode > :not(.forecast):not(.status):not(.spinner) { display: none !important; }
   .viewport img.forecast { object-fit: contain; }
   .viewport:not(.map-mode) img.forecast { display: none; }
   .regions { align-items: center; }
@@ -428,12 +419,10 @@ class WetterOnlineRadarCard extends HTMLElement {
         <div class="chips centers"></div>
         <div class="chips regions" hidden><select class="region-select"></select></div>
         <div class="viewport">
-          <div class="stage">
-            <img alt="" />
-            <img class="forecast" alt="" hidden />
-            <div class="temps"></div>
-            <div class="markers"></div>
-          </div>
+          <img alt="" />
+          <img class="forecast" alt="" hidden />
+          <div class="temps"></div>
+          <div class="markers"></div>
           <div class="time" hidden><span class="label"></span><span class="badge" hidden>${text.now}</span></div>
           <div class="credits"></div>
           <button class="map-button move-left" title="${text.move.left}" hidden><ha-icon icon="mdi:chevron-left"></ha-icon></button>
@@ -470,6 +459,7 @@ class WetterOnlineRadarCard extends HTMLElement {
       this._update();
     });
     const mapSize = this._config.map_size;
+    root.querySelector(".viewport").classList.toggle("fit", !mapSize);
     if (mapSize) {
       const size = typeof mapSize === "number" || /^\d+$/.test(mapSize) ? `${mapSize}px` : String(mapSize);
       root.querySelector(".viewport").style.setProperty("--map-size", size);
