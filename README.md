@@ -110,7 +110,8 @@ or HACS frontend repository is needed.
 - **Forecast**: WetterOnline's forecast maps with weather symbols and temperatures of
   cities, as on `wetteronline.de/wetter/<region>`, for today and the next seven days, by day
   or for the following night, for every federal state, Germany, Central Europe, Europe,
-  several countries, and the continents; it opens with the region of the location
+  several countries, and the continents; it opens with the region of the location.
+  Switching between the forecast map and the radar keeps the chosen day
 - Views one move or zoom step away are prepared in the background, so they open quickly
 
 Add it with **Add card → WetterOnline Radar**, or in YAML:
