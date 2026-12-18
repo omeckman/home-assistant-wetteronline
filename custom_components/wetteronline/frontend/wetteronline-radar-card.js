@@ -15,6 +15,16 @@ const DEFAULT_ZOOM = 8;
 // At zoom 6, a view around the middle of Germany shows all of it.
 const GERMANY = { latitude: 51.16, longitude: 10.45, zoom: 6 };
 const SELECTION_KEYS = ["layer", "period", "zoom", "pan_x", "pan_y"];
+// On a bad connection, downloads can stall without failing. The first answer may take a
+// while, as Home Assistant may still be drawing the frames; after that, a download that
+// gets no further for a while is given up.
+const FIRST_ANSWER_MS = 60 * 1000;
+const STALL_MS = 30 * 1000;
+// A frame lost on the way is downloaded again before the whole view counts as failed.
+const FRAME_RETRIES = 2;
+// After a failed download the card tries again by itself, waiting longer each time, and at
+// once when the phone is back online or the page is shown again.
+const RETRY_MS = [5000, 15000, 30000, 60000, 120000];
 
 const TEXT = {
   de: {
@@ -23,6 +33,7 @@ const TEXT = {
     now: "jetzt",
     loading: "Lade Radar …",
     error: "Radar nicht verfügbar",
+    offline: "Keine Verbindung",
     retry: "Erneut versuchen",
     play: "Abspielen",
     pause: "Pause",
@@ -95,6 +106,7 @@ const TEXT = {
     now: "now",
     loading: "Loading radar …",
     error: "Radar not available",
+    offline: "No connection",
     retry: "Retry",
     play: "Play",
     pause: "Pause",
@@ -176,6 +188,45 @@ const worldPixel = (latitude, longitude, zoom) => {
 const languageOf = (hass) =>
   ((hass && (hass.locale?.language || hass.language)) || navigator.language || "en").split("-")[0];
 const textFor = (hass) => TEXT[languageOf(hass)] || TEXT.en;
+
+// Home Assistant answered, but with an error that trying again does not fix.
+const isLasting = (err) => err?.status >= 400 && err.status < 500;
+
+// Downloads of a view or map, given up once they got no further for a while, as on a phone
+// whose connection broke off without it noticing, or once a newer view replaces them.
+class Download {
+  constructor() {
+    this._controller = new AbortController();
+    this.signal = this._controller.signal;
+    // Logging in again before a download cannot be cancelled, so waiting for it can.
+    this._aborted = new Promise((_, reject) => {
+      this.signal.addEventListener("abort", () => reject(this.signal.reason), { once: true });
+    });
+    this._aborted.catch(() => undefined);
+    this.progress(FIRST_ANSWER_MS);
+  }
+
+  progress(ms = STALL_MS) {
+    clearTimeout(this._timer);
+    this._timer = setTimeout(() => this.abort(new DOMException("The download stalled", "TimeoutError")), ms);
+  }
+
+  done() {
+    clearTimeout(this._timer);
+  }
+
+  abort(reason) {
+    clearTimeout(this._timer);
+    this._controller.abort(reason);
+  }
+
+  async fetch(hass, url) {
+    const response = await Promise.race([hass.fetchWithAuth(url, { signal: this.signal }), this._aborted]);
+    if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+    this.progress();
+    return response;
+  }
+}
 
 const STYLE = `
   :host { display: block; }
@@ -346,6 +397,9 @@ class WetterOnlineRadarCard extends HTMLElement {
     this._mapDay = DAY_OFFSETS[config.period] ?? 0;
     this._mapNight = false;
     this._region = config.region;
+    this._mapDownload?.abort();
+    this._mapDownload = undefined;
+    this._mapStatus = undefined;
     (this._maps ? [...this._maps.values()] : []).forEach((url) => URL.revokeObjectURL(url));
     this._maps = new Map();
     const layer = config.layer === "map" ? undefined : config.layer;
@@ -356,6 +410,10 @@ class WetterOnlineRadarCard extends HTMLElement {
     this._views = new Map();
     this._data = undefined;
     this._index = 0;
+    this._radarStatus = undefined;
+    this._refreshFailed = false;
+    this._retries = 0;
+    clearTimeout(this._retryTimer);
     if (this.shadowRoot) {
       this._render();
       this._load();
@@ -386,16 +444,46 @@ class WetterOnlineRadarCard extends HTMLElement {
 
   connectedCallback() {
     this._observeSize();
-    this._refreshTimer = setInterval(() => this._load({ refresh: true, prefetch: false }), REFRESH_MS);
+    // A view still downloading is new enough; on a slow connection it would start over.
+    this._refreshTimer = setInterval(() => {
+      if (!this._download) this._load({ refresh: true, prefetch: false });
+    }, REFRESH_MS);
+    this._recoverListener ||= () => this._recover();
+    window.addEventListener("online", this._recoverListener);
+    document.addEventListener("visibilitychange", this._recoverListener);
     this._syncPlayback();
+    this._recover();
   }
 
   disconnectedCallback() {
     this._sizeObserver?.disconnect();
     clearInterval(this._refreshTimer);
     clearTimeout(this._trackerTimer);
+    clearTimeout(this._retryTimer);
+    window.removeEventListener("online", this._recoverListener);
+    document.removeEventListener("visibilitychange", this._recoverListener);
     clearInterval(this._playTimer);
     this._playTimer = undefined;
+  }
+
+  // Try again what failed: after a while, once the phone is back online, or when the page
+  // is shown again.
+  _recover() {
+    clearTimeout(this._retryTimer);
+    if (!this.isConnected || document.hidden) return;
+    const radarFailed = this._radarStatus?.[0] === "error";
+    if ((radarFailed || this._refreshFailed) && !this._download) {
+      this._load({ refresh: !radarFailed, prefetch: false });
+    }
+    if (this._mapMode && this._mapStatus === "error" && !this._mapDownload) this._showMap();
+  }
+
+  _scheduleRetry() {
+    clearTimeout(this._retryTimer);
+    if (!this.isConnected) return;
+    const delay = RETRY_MS[Math.min(this._retries, RETRY_MS.length - 1)];
+    this._retries += 1;
+    this._retryTimer = setTimeout(() => this._recover(), delay);
   }
 
   getCardSize() {
@@ -535,13 +623,19 @@ class WetterOnlineRadarCard extends HTMLElement {
   async _load({ refresh = false, prefetch = true } = {}) {
     if (!this._hass || !this._config) return;
     const token = (this._loadToken = (this._loadToken || 0) + 1);
+    // A newer view replaces one still downloading, which frees the connection for it.
+    this._download?.abort();
+    this._prefetching?.abort();
     const keepId = this._frames[this._index]?.id;
     const center = this._centerPoint();
     const url = this._viewUrl(this._selection, center);
     const cached = refresh ? undefined : this._cachedView(url);
-    if (!cached) this._setStatus("loading");
+    // A refresh keeps the frames shown, also when it fails; then it is tried again later.
+    const quiet = refresh && this._frames.length > 0;
+    if (!cached && !quiet) this._setStatus("loading");
+    const download = (this._download = cached ? undefined : new Download());
     try {
-      const view = cached || (await this._fetchView(url));
+      const view = cached || (await this._fetchView(url, download));
       if (token !== this._loadToken) return;
       if (!cached) this._cacheView(view, center);
       const { data, blobs } = view;
@@ -575,6 +669,8 @@ class WetterOnlineRadarCard extends HTMLElement {
       const kept = samePeriod ? frames.findIndex((frame) => frame.id === keepId) : -1;
       this._index = kept >= 0 ? kept : this._nowIndex();
       previous.forEach((frame) => URL.revokeObjectURL(frame.url));
+      this._refreshFailed = false;
+      this._retries = 0;
       this._setStatus();
       this._renderChips();
       this._renderCenters();
@@ -586,8 +682,15 @@ class WetterOnlineRadarCard extends HTMLElement {
       if (this._mapMode) this._showMap();
       if (prefetch) this._prefetch(token, center);
     } catch (err) {
-      if (token === this._loadToken) this._setStatus("error", err);
-      if (token === this._loadToken && this._mapMode) this._showMap();
+      if (token !== this._loadToken) return;
+      if (quiet) this._refreshFailed = true;
+      else this._setStatus("error", err);
+      // Without the radar's data, the forecast map opens with the default region.
+      if (this._mapMode && !this._data) this._showMap();
+      if (!isLasting(err)) this._scheduleRetry();
+    } finally {
+      download?.done();
+      if (this._download === download) this._download = undefined;
     }
   }
 
@@ -604,18 +707,29 @@ class WetterOnlineRadarCard extends HTMLElement {
     return `${API_URL}/${encodeURIComponent(this._config.entity)}?${params}`;
   }
 
-  async _fetchView(url) {
-    const response = await this._hass.fetchWithAuth(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    const blobs = await Promise.all(
-      data.frames.map(async (frame) => {
-        const frameResponse = await this._hass.fetchWithAuth(frame.url);
-        if (!frameResponse.ok) throw new Error(`HTTP ${frameResponse.status}`);
-        return frameResponse.blob();
-      })
-    );
-    return { time: Date.now(), data, blobs };
+  async _fetchView(url, download) {
+    const data = await (await download.fetch(this._hass, url)).json();
+    try {
+      const blobs = await Promise.all(data.frames.map((frame) => this._fetchFrame(frame.url, download)));
+      return { time: Date.now(), data, blobs };
+    } catch (err) {
+      // Without one of its frames the view failed, so the others are no longer needed.
+      download.abort(err);
+      throw err;
+    }
+  }
+
+  async _fetchFrame(url, download) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const blob = await (await download.fetch(this._hass, url)).blob();
+        download.progress();
+        return blob;
+      } catch (err) {
+        if (download.signal.aborted || isLasting(err) || attempt >= FRAME_RETRIES) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+      }
+    }
   }
 
   _cachedView(url) {
@@ -634,6 +748,7 @@ class WetterOnlineRadarCard extends HTMLElement {
   }
 
   async _prefetch(token, center) {
+    const controller = (this._prefetching = new AbortController());
     // Let the server prepare the views one move or zoom step away, one after the other, so
     // they open without waiting for WetterOnline. Their frames are downloaded once opened.
     for (const change of this._neighbors()) {
@@ -642,7 +757,7 @@ class WetterOnlineRadarCard extends HTMLElement {
       if (this._views.has(url)) continue;
       // A view that fails here shows its error once opened.
       await this._hass
-        .fetchWithAuth(url)
+        .fetchWithAuth(url, { signal: controller.signal })
         .then((response) => response.text())
         .catch(() => undefined);
     }
@@ -694,7 +809,8 @@ class WetterOnlineRadarCard extends HTMLElement {
     status.hidden = false;
     status.innerHTML = "";
     const message = document.createElement("span");
-    message.textContent = state === "loading" ? text.loading : text.error;
+    // An error without an answer of Home Assistant means the connection failed.
+    message.textContent = state === "loading" ? text.loading : error && !error.status ? text.offline : text.error;
     status.append(message);
     if (state === "error") {
       if (error) console.warn("WetterOnline radar card:", error);
@@ -971,14 +1087,11 @@ class WetterOnlineRadarCard extends HTMLElement {
       this._setMapStatus("loading");
       try {
         const params = new URLSearchParams({ region, day: String(this._mapDay), night: this._mapNight ? "1" : "0" });
-        const response = await this._hass.fetchWithAuth(
-          `${MAP_API_URL}/${encodeURIComponent(this._config.entity)}?${params}`
-        );
-        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
-        url = URL.createObjectURL(await response.blob());
-        this._maps.set(key, url);
+        url = await this._downloadMap(key, `${MAP_API_URL}/${encodeURIComponent(this._config.entity)}?${params}`);
       } catch (err) {
-        if (token === this._mapToken && this._mapMode) this._setMapStatus(err.status === 404 ? "missing" : "error", err);
+        if (token !== this._mapToken || !this._mapMode) return;
+        this._setMapStatus(err.status === 404 ? "missing" : "error", err);
+        if (!isLasting(err)) this._scheduleRetry();
         return;
       }
     }
@@ -989,9 +1102,30 @@ class WetterOnlineRadarCard extends HTMLElement {
     this._setMapStatus();
   }
 
+  // One map downloads at a time: asking for it again waits for it, another map replaces it.
+  _downloadMap(key, url) {
+    if (this._mapDownload?.key === key) return this._mapDownload.promise;
+    this._mapDownload?.abort();
+    const download = (this._mapDownload = new Download());
+    download.key = key;
+    download.promise = (async () => {
+      try {
+        const blob = await (await download.fetch(this._hass, url)).blob();
+        const objectUrl = URL.createObjectURL(blob);
+        this._maps.set(key, objectUrl);
+        return objectUrl;
+      } finally {
+        download.done();
+        if (this._mapDownload === download) this._mapDownload = undefined;
+      }
+    })();
+    return download.promise;
+  }
+
   _setMapStatus(state, error) {
     const root = this.shadowRoot;
     const text = textFor(this._hass);
+    this._mapStatus = state;
     const image = root.querySelector(".forecast");
     const shown = !image.hidden && image.src;
     root.querySelector(".viewport").classList.toggle("busy", state === "loading" && !!shown);
@@ -1004,7 +1138,14 @@ class WetterOnlineRadarCard extends HTMLElement {
     if (state !== "loading") image.hidden = true;
     status.hidden = false;
     const message = document.createElement("span");
-    message.textContent = state === "loading" ? text.loading : state === "missing" ? text.mapMissing : text.mapError;
+    message.textContent =
+      state === "loading"
+        ? text.loading
+        : state === "missing"
+          ? text.mapMissing
+          : error && !error.status
+            ? text.offline
+            : text.mapError;
     status.replaceChildren(message);
     if (state === "error") {
       if (error) console.warn("WetterOnline radar card:", error);

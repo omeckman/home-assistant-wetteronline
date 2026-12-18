@@ -113,6 +113,9 @@ or HACS frontend repository is needed.
   several countries, and the continents; it opens with the region of the location.
   Switching between the forecast map and the radar keeps the chosen day
 - Views one move or zoom step away are prepared in the background, so they open quickly
+- On a bad connection, downloads that stall are given up, lost frames are downloaded
+  again, a failed refresh keeps the map shown, and the card loads again by itself once
+  the connection is back
 
 Add it with **Add card → WetterOnline Radar**, or in YAML:
 
