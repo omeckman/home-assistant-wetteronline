@@ -342,7 +342,8 @@ class WetterOnlineRadarCard extends HTMLElement {
     const zoom = config.zoom ?? (this._center === "germany" ? GERMANY.zoom : DEFAULT_ZOOM);
     // The forecast maps are a mode of the card; the radar keeps its own layer meanwhile.
     this._mapMode = config.layer === "map";
-    this._mapDay = 0;
+    // The radar and the forecast map show the same day; switching between them keeps it.
+    this._mapDay = DAY_OFFSETS[config.period] ?? 0;
     this._mapNight = false;
     this._region = config.region;
     (this._maps ? [...this._maps.values()] : []).forEach((url) => URL.revokeObjectURL(url));
@@ -564,6 +565,8 @@ class WetterOnlineRadarCard extends HTMLElement {
       }
       const previous = this._frames;
       const samePeriod = this._data && this._data.period === data.period;
+      // A card opening with the forecast map shows the day of its entity's period.
+      if (!this._data && this._mapMode) this._mapDay = this._mapDayOf(data.period);
       this._frames = frames;
       // Now has moved on since a cached view was loaded.
       this._data = { ...data, now: new Date(Date.parse(data.now) + Date.now() - view.time) };
@@ -710,9 +713,10 @@ class WetterOnlineRadarCard extends HTMLElement {
     const layers = this._config.layers || this._data.layers;
     const periodRow = root.querySelector(".periods");
     const layerRow = root.querySelector(".layers");
+    // The buttons show what was chosen, also while its frames still load.
     periodRow.replaceChildren(
       ...periods.map((period) =>
-        this._chip(this._periodLabel(period, text), period === this._data.period, () => this._select({ period }))
+        this._chip(this._periodLabel(period, text), period === this._selection.period, () => this._select({ period }))
       )
     );
     const hasTemperatures = (this._data.cities || []).length > 0 && !this._mapMode;
@@ -720,14 +724,19 @@ class WetterOnlineRadarCard extends HTMLElement {
     const layerChips = this._config.layers ? layers : ["map", ...layers.filter((layer) => layer !== "map")];
     const selectLayer = (layer) => {
       if (layer === "map") return this._setMapMode(true);
+      const change = {};
+      if (layer !== this._selection.layer) change.layer = layer;
+      // Back from the forecast map, the radar shows the day the map showed.
+      const period = this._mapMode ? this._periodOfDay(this._mapDay) : this._selection.period;
+      if (period !== this._selection.period) change.period = period;
       this._setMapMode(false);
-      if (layer !== this._data.layer) this._select({ layer });
+      if (Object.keys(change).length) this._select(change);
     };
     layerRow.replaceChildren(
       ...(layerChips.length < 2 ? [] : layerChips).map((layer) =>
         this._chip(
           text.layers[layer] || layer,
-          this._mapMode ? layer === "map" : layer === this._data.layer,
+          this._mapMode ? layer === "map" : layer === this._selection.layer,
           () => selectLayer(layer)
         )
       ),
@@ -863,6 +872,8 @@ class WetterOnlineRadarCard extends HTMLElement {
 
   _setMapMode(on) {
     if (on === this._mapMode) return;
+    // The forecast map opens with the day the radar showed.
+    if (on) this._mapDay = this._mapDayOf(this._selection.period);
     this._mapMode = on;
     this._applyMode();
     this._syncPlayback();
@@ -924,6 +935,24 @@ class WetterOnlineRadarCard extends HTMLElement {
     );
     chips[0].style.marginLeft = "6px";
     return chips;
+  }
+
+  // The forecast map's day of a radar period: now and today are both today.
+  _mapDayOf(period) {
+    return Math.min(DAY_OFFSETS[period] ?? 0, (this._data?.map_days ?? Infinity) - 1);
+  }
+
+  // The radar period of a forecast map's day, or of the closest day among the offered ones.
+  _periodOfDay(day) {
+    const current = this._selection.period;
+    const periods = (this._config.periods || this._data?.periods || []).filter((period) => period in DAY_OFFSETS);
+    if (!periods.length) return current;
+    const distance = (period) => Math.abs(DAY_OFFSETS[period] - day);
+    const closest = Math.min(...periods.map(distance));
+    const candidates = periods.filter((period) => distance(period) === closest);
+    // Today stays now if the radar showed now; otherwise it is the whole day.
+    if (candidates.includes(current)) return current;
+    return candidates.find((period) => period !== "animation") || candidates[0];
   }
 
   _mapDayLabel(day, text) {
@@ -1175,6 +1204,11 @@ class WetterOnlineRadarCard extends HTMLElement {
 
   _select(change) {
     this._selection = { ...this._selection, ...change };
+    // Show the choice at once; on a slow connection its frames take a while.
+    if (this._data) {
+      this._renderChips();
+      this._renderCenters();
+    }
     this._load();
   }
 
